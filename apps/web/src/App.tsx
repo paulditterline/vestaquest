@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SessionIdSchema, type SessionId } from '@vestaquest/contracts';
+import type { SessionId } from '@vestaquest/contracts';
 import {
   createFixtureCatalog,
   toNumericRows,
@@ -14,6 +14,10 @@ import { FetchControllerApi } from './http-controller-api.js';
 import { FetchDevelopmentBoardApi } from './http-development-board-api.js';
 import { PlayLab } from './PlayLab.js';
 import type { DevelopmentBoardApi } from './development-board-client.js';
+import {
+  resolveControllerSession,
+  urlForConfirmedSession,
+} from './controller-session.js';
 
 const controllerSessionKey = 'vestaquest.controller.session';
 
@@ -30,12 +34,24 @@ export function App({
   developmentBoardApi = defaultDevelopmentBoardApi,
 }: AppProps) {
   const mode = new URLSearchParams(window.location.search).get('mode');
+  const controllerSession = readControllerSession();
+  if (
+    (mode === 'controller' || mode === 'play') &&
+    controllerSession.status === 'invalid-request'
+  ) {
+    return <InvalidControllerSession />;
+  }
+  const controllerSessionProps =
+    controllerSession.status === 'resume'
+      ? { resumeSessionId: controllerSession.sessionId }
+      : {};
+
   if (mode === 'controller') {
     return (
       <ControllerApp
         api={controllerApi}
         onSession={storeControllerSession}
-        {...readControllerSessionProps()}
+        {...controllerSessionProps}
       />
     );
   }
@@ -47,7 +63,7 @@ export function App({
         controllerApi={controllerApi}
         onSession={storeControllerSession}
         shell={readInitialShell()}
-        {...readControllerSessionProps()}
+        {...controllerSessionProps}
       />
     );
   }
@@ -55,24 +71,50 @@ export function App({
   return <BoardLab />;
 }
 
-function readControllerSessionProps(): Readonly<{
-  resumeSessionId?: SessionId;
-}> {
+function readControllerSession() {
+  let storedSessionId: string | null = null;
   try {
-    const stored = window.localStorage.getItem(controllerSessionKey);
-    return stored ? { resumeSessionId: SessionIdSchema.parse(stored) } : {};
+    storedSessionId = window.localStorage.getItem(controllerSessionKey);
   } catch {
-    return {};
+    // A session link can still reconnect when storage is unavailable.
   }
+  return resolveControllerSession(window.location.search, storedSessionId);
 }
 
 function storeControllerSession(sessionId: SessionId): void {
+  let stored = false;
   try {
     window.localStorage.setItem(controllerSessionKey, sessionId);
+    stored = true;
   } catch {
     // Storage can be unavailable in private browsing. The active session still
-    // works; only resume across reloads is affected.
+    // works; preserve the confirmed session in the URL for resume.
   }
+
+  const nextUrl = urlForConfirmedSession(
+    window.location.href,
+    sessionId,
+    stored,
+  );
+  if (nextUrl) {
+    try {
+      window.history.replaceState({}, '', nextUrl);
+    } catch {
+      // Keeping the confirmed session in the URL is a safe fallback.
+    }
+  }
+}
+
+function InvalidControllerSession() {
+  return (
+    <main className="controller-shell">
+      <section className="controller-card" aria-labelledby="controller-title">
+        <p className="eyebrow">VestaQuest</p>
+        <h1 id="controller-title">Invalid session link</h1>
+        <p>Open a complete session link to resume this game.</p>
+      </section>
+    </main>
+  );
 }
 
 function readInitialShell(): BoardShell {

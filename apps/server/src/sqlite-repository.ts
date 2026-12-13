@@ -22,7 +22,11 @@ import {
   type RunState,
   type VictoryDoorPresentation,
 } from '@vestaquest/game';
-import { DuplicateSessionError, type SessionRepository } from './repository.js';
+import {
+  DuplicateSessionError,
+  SessionSupersededError,
+  type SessionRepository,
+} from './repository.js';
 import type {
   CommandDecision,
   CommandReceipt,
@@ -32,7 +36,7 @@ import type {
   StoredSession,
 } from './types.js';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 
 export class PersistenceCorruptionError extends Error {
   public constructor(entity: string) {
@@ -71,8 +75,32 @@ export class SqliteSessionRepository implements SessionRepository {
         }
         this.#insertSession(session);
         for (const intent of intents) this.#insertIntent(intent);
+        this.#database
+          .prepare(
+            'INSERT INTO board_owner (id, session_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET session_id = excluded.session_id',
+          )
+          .run(session.sessionId);
       }),
     );
+  }
+
+  public getActiveSessionId(): Promise<SessionId | undefined> {
+    return asPromise(() => {
+      this.#assertOpen();
+      return this.#activeSessionId();
+    });
+  }
+
+  #activeSessionId(): SessionId | undefined {
+    const row = this.#database
+      .prepare('SELECT session_id FROM board_owner WHERE id = 1')
+      .get();
+    return row ? SessionIdSchema.parse(row.session_id) : undefined;
+  }
+
+  #assertOwner(sessionId: SessionId): void {
+    if (this.#activeSessionId() !== sessionId)
+      throw new SessionSupersededError(sessionId);
   }
 
   public get(sessionId: SessionId): Promise<StoredSession | undefined> {
@@ -121,6 +149,7 @@ export class SqliteSessionRepository implements SessionRepository {
       this.#transaction(() => {
         const row = this.#selectSessionRow(sessionId);
         if (!row) return undefined;
+        this.#assertOwner(sessionId);
         const current = parseSessionRow(row);
         const existingRow = this.#database
           .prepare(
@@ -185,6 +214,39 @@ export class SqliteSessionRepository implements SessionRepository {
     );
   }
 
+  public refreshDisplay(
+    sessionId: SessionId,
+    updatedAtMs: number,
+    intentFor: (current: StoredSession) => PresentationIntent,
+  ): Promise<StoredSession | undefined> {
+    return asPromise(() =>
+      this.#transaction(() => {
+        const row = this.#selectSessionRow(sessionId);
+        if (!row) return undefined;
+        this.#assertOwner(sessionId);
+        const current = parseSessionRow(row);
+        if (
+          this.#database
+            .prepare(
+              "SELECT 1 FROM presentation_intents WHERE session_id = ? AND status = 'pending' LIMIT 1",
+            )
+            .get(sessionId)
+        )
+          return current;
+        const intent = intentFor(current);
+        const next: StoredSession = {
+          ...current,
+          displayStatus: 'locked',
+          nextPresentationSequence: current.nextPresentationSequence + 1,
+          updatedAtMs,
+        };
+        this.#insertIntent(intent);
+        this.#updateSession(next);
+        return next;
+      }),
+    );
+  }
+
   public acknowledgeDisplayed(
     sessionId: SessionId,
     viewVersion: number,
@@ -194,6 +256,7 @@ export class SqliteSessionRepository implements SessionRepository {
       this.#transaction(() => {
         const row = this.#selectSessionRow(sessionId);
         if (!row) return undefined;
+        this.#assertOwner(sessionId);
         const current = parseSessionRow(row);
         if (current.state.revision !== viewVersion) return undefined;
         const terminal =
@@ -226,6 +289,7 @@ export class SqliteSessionRepository implements SessionRepository {
       this.#transaction(() => {
         const row = this.#selectSessionRow(sessionId);
         if (!row) return undefined;
+        this.#assertOwner(sessionId);
         const current = parseSessionRow(row);
         if (current.state.revision !== viewVersion) return undefined;
         const updated = Object.freeze({
@@ -318,6 +382,39 @@ export class SqliteSessionRepository implements SessionRepository {
           )
           .run(2, Date.now());
       }
+      if (version < 3) {
+        this.#database.exec(`
+          CREATE TABLE board_owner (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            session_id TEXT NOT NULL REFERENCES sessions(session_id)
+          );
+          INSERT INTO board_owner (id, session_id)
+            SELECT 1, session_id FROM sessions
+            ORDER BY created_at_ms DESC, rowid DESC LIMIT 1;
+        `);
+        this.#database
+          .prepare(
+            'INSERT INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)',
+          )
+          .run(3, Date.now());
+      }
+      if (version < 4) {
+        this.#database.exec(`
+          ALTER TABLE sessions ADD COLUMN last_choice_at_ms INTEGER;
+          ALTER TABLE sessions ADD COLUMN completed_at_ms INTEGER;
+          UPDATE sessions SET last_choice_at_ms = COALESCE(
+            (SELECT MAX(json_extract(receipt_json, '$.acceptedAtMs'))
+              FROM command_receipts WHERE command_receipts.session_id = sessions.session_id
+              AND json_extract(receipt_json, '$.originalOutcome') = 'accepted'), created_at_ms);
+          UPDATE sessions SET completed_at_ms = last_choice_at_ms
+            WHERE json_extract(state_json, '$.phase.kind') IN ('death', 'victory');
+        `);
+        this.#database
+          .prepare(
+            'INSERT INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)',
+          )
+          .run(4, Date.now());
+      }
       this.#database.exec('COMMIT');
     } catch (error) {
       this.#database.exec('ROLLBACK');
@@ -342,7 +439,7 @@ export class SqliteSessionRepository implements SessionRepository {
     return this.#database
       .prepare(
         `SELECT session_id, state_json, display_status,
-                next_presentation_sequence, created_at_ms, updated_at_ms
+                next_presentation_sequence, created_at_ms, updated_at_ms, last_choice_at_ms, completed_at_ms
            FROM sessions WHERE session_id = ?`,
       )
       .get(sessionId);
@@ -353,8 +450,8 @@ export class SqliteSessionRepository implements SessionRepository {
       .prepare(
         `INSERT INTO sessions
            (session_id, state_json, display_status, next_presentation_sequence,
-            created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+            created_at_ms, updated_at_ms, last_choice_at_ms, completed_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(...sessionValues(session));
   }
@@ -364,7 +461,7 @@ export class SqliteSessionRepository implements SessionRepository {
       .prepare(
         `UPDATE sessions
             SET state_json = ?, display_status = ?,
-                next_presentation_sequence = ?, created_at_ms = ?, updated_at_ms = ?
+                next_presentation_sequence = ?, created_at_ms = ?, updated_at_ms = ?, last_choice_at_ms = ?, completed_at_ms = ?
           WHERE session_id = ?`,
       )
       .run(
@@ -373,6 +470,8 @@ export class SqliteSessionRepository implements SessionRepository {
         session.nextPresentationSequence,
         session.createdAtMs,
         session.updatedAtMs,
+        session.lastChoiceAtMs ?? null,
+        session.completedAtMs ?? null,
         session.sessionId,
       );
   }
@@ -408,6 +507,8 @@ function sessionValues(session: StoredSession): SQLInputValue[] {
     session.nextPresentationSequence,
     session.createdAtMs,
     session.updatedAtMs,
+    session.lastChoiceAtMs ?? null,
+    session.completedAtMs ?? null,
   ];
 }
 
@@ -430,6 +531,22 @@ function parseSessionRow(row: Record<string, unknown>): StoredSession {
       ),
       createdAtMs: requireInteger(row.created_at_ms, 'created timestamp'),
       updatedAtMs: requireInteger(row.updated_at_ms, 'updated timestamp'),
+      ...(row.last_choice_at_ms === null
+        ? {}
+        : {
+            lastChoiceAtMs: requireInteger(
+              row.last_choice_at_ms,
+              'last choice timestamp',
+            ),
+          }),
+      ...(row.completed_at_ms === null
+        ? {}
+        : {
+            completedAtMs: requireInteger(
+              row.completed_at_ms,
+              'completion timestamp',
+            ),
+          }),
     });
   } catch (error) {
     if (error instanceof PersistenceCorruptionError) throw error;

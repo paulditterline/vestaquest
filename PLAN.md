@@ -1,8 +1,8 @@
 # VestaQuest implementation plan
 
-Status: Slices 0–7 and Gates A–E complete and merged; Slice 8 active
+Status: Slices 0–8 and Gates A–E complete and merged; Slice 9 active
 
-Last updated: 2026-09-29
+Last updated: 2026-12-13
 
 Target hardware: Vestaboard Flagship, 6 rows by 22 columns
 
@@ -215,16 +215,17 @@ flowchart LR
     S --> D["Persistence boundary"]
 ```
 
-### Proposed workspace boundaries
+### Implemented workspace boundaries
 
-These names are provisional until Gate A:
+Gate A is resolved. Current source boundaries:
 
 - `packages/game`: seeded random source, state machine, rules, commands, legal choices, derived statistics, map graph, and content interfaces.
 - `packages/board`: supported character codes, exact layout type, primitives, semantic screen renderers, frame validation, and readable/numeric snapshots.
 - `packages/contracts`: versioned controller/session payload schemas that contain no credentials.
 - `apps/server`: authoritative sessions, persistence, input idempotency, timing, output sequencing, and transport configuration.
 - `apps/web`: numbered controller, local 6x22 simulator, development inspection panels, and accessibility aids.
-- `tests/fixtures`: golden seeds, semantic views, layouts, and transport transcripts.
+- Package-local tests and fixtures plus `tests/e2e`: golden seeds, semantic views, layouts, transport transcripts, and browser checks.
+- `packages/transport`: Cloud and memory adapters, cadence, ambiguity reconciliation, and output queue. Local and marketplace adapters remain future work.
 
 Content can begin in `packages/game` as data modules. Extract a separate content package only if authoring and validation genuinely benefit from it.
 
@@ -527,7 +528,7 @@ Acceptance:
 
 Branch: `codex/class-readiness-simulation`
 
-Status: **Active; closure simulation complete pending owner review**. The first playable feature implements the Wizard's three-scroll pouch, spell submenu, Fireball/Lightning/Stun resolution, initial Ghoul and Skeleton Knight affinities, exact board views, persistence, and controller flow. Automated verification and owner Board Lab review passed on 2026-08-12. Rogue Steal/Unaware and its first enemy-specific equipment rewards also passed owner Board Lab review on 2026-08-12. Ordinary class-specific weapon/armor rewards after victories passed owner physical review on 2026-08-23, including safe post-combat continuation and the empty-slot Iron Sword and Chain Mail Equip flows. The owner also physically approved replacing the opposed-roll solid color tracks with four period characters on 2026-08-23. A 3,000-run deterministic shortest-route probe on 2026-09-13 reached an exit-ready state in 99.8% of Warrior runs, 64.4% of Rogue runs, and 80.1% of Wizard runs, with zero command-limit stalls. Exit-ready means alive one room before the hidden exit at Level 3, all three core encounters defeated, and both equipment slots filled. The provisional 50% regression floor proves no class is routinely blocked; the large class spread remains explicit Gate E evidence, not a final win-rate target.
+Status: **Complete and merged**. Historical implementation and acceptance evidence: The first playable feature implements the Wizard's three-scroll pouch, spell submenu, Fireball/Lightning/Stun resolution, initial Ghoul and Skeleton Knight affinities, exact board views, persistence, and controller flow. Automated verification and owner Board Lab review passed on 2026-08-12. Rogue Steal/Unaware and its first enemy-specific equipment rewards also passed owner Board Lab review on 2026-08-12. Ordinary class-specific weapon/armor rewards after victories passed owner physical review on 2026-08-23, including safe post-combat continuation and the empty-slot Iron Sword and Chain Mail Equip flows. The owner also physically approved replacing the opposed-roll solid color tracks with four period characters on 2026-08-23. A 3,000-run deterministic shortest-route probe on 2026-09-13 reached an exit-ready state in 99.8% of Warrior runs, 64.4% of Rogue runs, and 80.1% of Wizard runs, with zero command-limit stalls. Exit-ready means alive one room before the hidden exit at Level 3, all three core encounters defeated, and both equipment slots filled. The provisional 50% regression floor proves no class is routinely blocked; the large class spread remains explicit Gate E evidence, not a final win-rate target.
 
 Closure update: **Complete and merged on 2026-09-14** after owner approval of the simulation evidence.
 
@@ -551,7 +552,7 @@ Acceptance:
 
 Branch: `codex/event-distribution`
 
-Status: **Complete pending merge**. The event foundation defines and validates finite authored graphs with one-to-four numbered choices, immediate or visible opposed-check branches, margin/catastrophe outcomes, explicit terminal outcomes, truth-tagged transient clues, exact 6x22 event views, controller contracts, and restart-safe presentation intents. The approved Solid Door passed owner Board Lab review on 2026-08-24, including its eligible cache, correct combined level/equipment stats, and no retrigger after backtracking. Room of Blades uses `D6 + SKILL` versus `D6 + DANGER 3`; ties fail, ordinary failure deals 1 HP, failure by 3+ deals 2 HP, raw player `1` versus Danger `6` causes instant death, and success opens the shared eligible cache. Its success, cache/equip, combined-stat, persistence, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-08-26 with a Level 3 Rogue and Shadow Knife. Ancient Library uses Wizard keep-high `POWER` versus `DANGER 4`, scroll/healing/dead-words success rewards, and a persistent Skeleton Knight ambush on failure. Its Wizard success, replacement-scroll, persistence, combined-stat, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-08-26; the ambush branch remains automated-test verified. Chained Prisoner uses class-neutral raw opposed rolls: Free is `2D6` keep-high versus `D6`, ties succeeding, with a 1 HP chain wound on failure; Question is `D6` versus `D6`, ties failing, with a harmless failure. Either success gives a transient truthful shortest-path direction to the hidden exit. Its Question success, truthful clue, Leave persistence, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-09-13; the Free injury/death branches remain automated-test verified. Strange Hole offers Luck-based Look for truthful direction information or a harder Skill-based Reach for the shared cache; a failed Reach deals 1 HP and can kill with cause `THE DARK`. Its Look success, truthful clue, board presentation, and pacing passed owner Board Lab review on 2026-09-13; the Reach/cache/injury branches remain automated-test verified. The owner closed the private-alpha roster at these five events on 2026-09-13. Each run now selects exactly three deterministically from its topology and hidden exit, independently of class, and places as many as possible off the selected shortest route before maximizing graph spacing. Catalog tests cover every topology/exit combination, enforce three unique noncombat rooms with at least two graph moves between events, and measure a 4.67-move average minimum spacing. A complete owner Board Lab run approved the resulting event density on 2026-09-13. Call for Help, Fresh Bread, and Loved-One Apparition are deferred to content beta.
+Status: **Complete and merged**. Historical implementation and acceptance evidence: The event foundation defines and validates finite authored graphs with one-to-four numbered choices, immediate or visible opposed-check branches, margin/catastrophe outcomes, explicit terminal outcomes, truth-tagged transient clues, exact 6x22 event views, controller contracts, and restart-safe presentation intents. The approved Solid Door passed owner Board Lab review on 2026-08-24, including its eligible cache, correct combined level/equipment stats, and no retrigger after backtracking. Room of Blades uses `D6 + SKILL` versus `D6 + DANGER 3`; ties fail, ordinary failure deals 1 HP, failure by 3+ deals 2 HP, raw player `1` versus Danger `6` causes instant death, and success opens the shared eligible cache. Its success, cache/equip, combined-stat, persistence, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-08-26 with a Level 3 Rogue and Shadow Knife. Ancient Library uses Wizard keep-high `POWER` versus `DANGER 4`, scroll/healing/dead-words success rewards, and a persistent Skeleton Knight ambush on failure. Its Wizard success, replacement-scroll, persistence, combined-stat, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-08-26; the ambush branch remains automated-test verified. Chained Prisoner uses class-neutral raw opposed rolls: Free is `2D6` keep-high versus `D6`, ties succeeding, with a 1 HP chain wound on failure; Question is `D6` versus `D6`, ties failing, with a harmless failure. Either success gives a transient truthful shortest-path direction to the hidden exit. Its Question success, truthful clue, Leave persistence, and resolved-room no-retrigger flows passed owner Board Lab review on 2026-09-13; the Free injury/death branches remain automated-test verified. Strange Hole offers Luck-based Look for truthful direction information or a harder Skill-based Reach for the shared cache; a failed Reach deals 1 HP and can kill with cause `THE DARK`. Its Look success, truthful clue, board presentation, and pacing passed owner Board Lab review on 2026-09-13; the Reach/cache/injury branches remain automated-test verified. The owner closed the private-alpha roster at these five events on 2026-09-13. Each run now selects exactly three deterministically from its topology and hidden exit, independently of class, and places as many as possible off the selected shortest route before maximizing graph spacing. Catalog tests cover every topology/exit combination, enforce three unique noncombat rooms with at least two graph moves between events, and measure a 4.67-move average minimum spacing. A complete owner Board Lab run approved the resulting event density on 2026-09-13. Call for Help, Fresh Bread, and Loved-One Apparition are deferred to content beta.
 
 Closure update: **Complete and merged on 2026-09-14**.
 
@@ -602,6 +603,8 @@ Acceptance:
 Branch: `codex/private-alpha-hardening`
 
 Status: **Active**. Durable save/resume covers stable sessions and reconnect-driven pending-presentation recovery. A blocked delivery stops the queue and locks input; Retry Board resumes the first pending durable frame without replaying the accepted game command, including after a process restart. The behavior and operator procedure are documented in `docs/operations/private-alpha-recovery.md`.
+
+Current review (2026-12-13): recovery work is already merged in PR #26. The `codex/session-lifecycle` feature-branch work adds owner-approved expiry, session links, and Cloud compatibility fixes. The follow-up restored passing checks and added expiry coverage; it does not close Slice 9. See `docs/reviews/2026-12-13-project-review.md` and section 14 below.
 
 Build:
 
@@ -668,11 +671,61 @@ First produce written findings and ADRs. Only then implement the confirmed insta
 - **Marketplace assumptions could cause a rewrite.** Keep domain/rendering/transport boundaries strict and defer the marketplace adapter until its contract is verified.
 - **Mechanical testing can become noisy and slow.** Make local simulation authoritative for correctness, use Digital Flagship for integration, and reserve physical writes for experience milestones.
 
-## 14. Near-term action list
+## 14. Completion roadmap
 
-1. Review and merge Slice 9 save/resume and interrupted-board recovery.
-2. Define session expiry and second-phone behavior, then harden disconnect and transport-error UX.
+Reviewed 2026-12-13. Complete means evidence recorded against the exit criteria below, not merely code present. Slices 0–8 are closed; do not reopen settled game design as part of hardening. Marketplace delivery remains conditional on Vestaboard approval.
 
-The order remains physical-first: close the full controller-to-board loop, agree
-on the room-scale exploration language, then build maps against that reviewed
-visual contract.
+### 1. Close session lifecycle and current verification failures (Slice 9)
+
+Implementation sequence refined after reviewing the report:
+
+1. **Complete locally, pending merge:** restore the verification baseline and add deterministic expiry/restart coverage. Full checks pass with 398 tests plus 5 browser tests. The initial candidate expiry was superseded by the owner-approved policy below.
+2. **Complete locally, pending merge:** enforce one active game per private board/database, with atomic takeover, serialized pending-output handling, restart persistence, and rejection of old controllers. Operational support is one process/worker per board. Full checks pass with 409 tests plus 5 browser tests.
+3. **Implemented locally, pending merge:** distinct expired/missing/replaced-session controller recovery, confirmed session links, same-session phone concurrency, and delayed-response guards. The owner-approved replacement expiry is implemented locally: unfinished games expire one week after the last accepted choice, completed games six calendar months after completion, and reads never renew activity. Schema 4 persists separate timestamps; Cloud response/reconciliation fixes have fixture coverage and need live integration acceptance.
+4. **Software/operations work implemented locally; owner acceptance pending:** bounded queue retention, backup/restore tooling, trusted-LAN controller instructions, upgrade/rollback guide, explicit stable-frame redraw, and the 300-run offline soak. Full checks pass with 434 tests plus 9 browser tests. Finish the deferred live matrix in `docs/reviews/private-alpha-release-acceptance.md` before closing Slice 9.
+5. Finish owner-reviewed balance/polish, then optional watch mode and conditional marketplace delivery (milestones 3–5 below).
+
+
+- Completed locally: unused-variable error, consistent restart clocks, expiry boundary/completed/unfinished/SQLite/HTTP tests.
+- Completed locally: owner-approved expiry. Use one week from last accepted player choice (creation if none) for unfinished games; six calendar months from terminal choice for completed games. UTC month-end dates clamp. Viewing/polling, rejected or duplicate choices, display retries/redraws, and acknowledgements do not renew expiry. Schema 4 persists activity/completion separately; legacy values come from accepted receipts. Expiry denies access without deleting diagnostic records; automated archival/deletion remains separate work.
+- Completed locally: distinct expired/missing/replaced messages, no stale choices or futile reconnect, confirmed link handling, second-phone concurrent-choice integration tests, and guards against delayed old responses/polls.
+- One active game per private board/database is implemented locally. Preserve the tested takeover contract: old controls rejected, in-flight delivery settles before new frames, old pending sequence cannot resume, and cadence survives blocked-head removal. Replaced-session controller messaging is implemented locally.
+- Verify the feature-branch Cloud `success` response and ambiguous 409 reconciliation changes with fixtures and integration evidence. Do not change the owner's transition preference.
+- Generated artifacts are preserved and separated from source checks. Formatting, lint, types, 434 tests, production build, and 9 browser tests pass locally. Merge/release review is still pending.
+
+Exit: lifecycle behavior is documented and tested, all checks pass, and the reviewed implementation is merged. Initial failures and remaining limitations are recorded in the dated review.
+
+### 2. Close private operations and release acceptance (Slice 9)
+
+Current evidence, a sequenced test checklist, and owner-dependent rows are in `docs/reviews/private-alpha-release-acceptance.md`. The owner requested preparing the checklist for later on 2026-12-13; live testing is deferred. `docs/operations/private-owner-setup.md` now documents setup, trusted-LAN phone access, private permissions, backup/restore, upgrade, rollback, and troubleshooting. The backup CLI and restore coverage pass. Queue defaults bound outstanding work to 128 frames and settled history to 1,024 IDs; no automatic durable-history deletion is implemented. The 300-run temporary-SQLite soak recovered 100 injected failures and 138 pending-sequence restarts across 15,827 attempts with no cadence violations or stalls. Its 2.93 days are virtual time, not multi-day wall-clock/hardware uptime.
+
+- Write and exercise fresh-owner setup, private network/controller access, configuration, token handling, backup/restore, upgrade, troubleshooting, and rollback instructions. The supplied harness binds to loopback; a real phone access path still needs a supported procedure.
+- Define session/receipt/outbox retention and queue memory bounds; verify a long soak, restart cadence, and ordered recovery without unattended loops.
+- Prove Quiet Hours blocking and recovery. Record supported handling for competing scheduled content and manual messages; if reversible pause controls are unavailable, document the operator procedure and limitation. Never start a write war.
+- Run the current-game checklist in `docs/hardware/private-playable-acceptance.md` on simulator, Digital Flagship, and physical Flagship; record observations and gaps for each target. Historical transition-gate Digital deferral does not waive the final release matrix.
+- Exercise restart during a reveal, blocked retry after restart, disconnect, two controllers, new-game takeover, and terminal-state recovery. Verify black/white shell contrast, board-only legibility, and cadence/pacing.
+
+Exit: a fresh owner can operate private mode without Vestaboard+, restore a backup, and recover supported failures; dated acceptance and soak evidence closes every Slice 9 criterion. Local API remains optional and cannot block Cloud private alpha.
+
+### 3. Finish content-beta balance and polish
+
+- Review policy-specific complete-run distributions with the owner and choose desired difficulty/class disparity before changing stats or danger values. Keep readiness and complete-run metrics separate.
+- Review remaining automated-only branches: Library ambush; Prisoner Free injury/death; Hole Reach/cache/injury; failed guardian bypass and guardian HP after Run; Lost Soul cross-run replacement/persistence. Review the Blades `ONE MISSTEP CAN KILL` warning in Board Lab.
+- Resolve any findings from room-distance, accessibility, complete-run duration, and mechanical pacing checks.
+- Revisit Call for Help, Fresh Bread, and Loved-One Apparition with the owner. They are deferred seeds, not approved mechanics or private-alpha blockers. Agree beta scope before authoring them.
+
+Exit: owner approves the balance/polish evidence and explicitly accepts or defers remaining content scope. No silent retuning or expansion of the closed alpha event roster.
+
+### 4. Optional watch mode (Slice 10)
+
+After private alpha, implement the approved lightly weighted class-aware policy over ordinary legal commands, visible start/stop, Quiet Hours, ordinary cadence, and a hard command limit. Stop at one death/victory and verify manual stop/restart safety. Simulation policies already present are test infrastructure, not this feature.
+
+Exit: a bounded physical watch run and automated stop/legality tests pass. This is optional for private completion.
+
+### 5. Marketplace discovery and delivery (Gate F / Slice 11)
+
+Obtain Vestaboard's answers about installation/authentication, interactive input, cadence, session arbitration, review, privacy, support, and supported hardware. Record dated sources and ADRs before selecting hosting, multi-tenant persistence, or installation architecture. Do not assume deprecated Subscription API behavior.
+
+Then implement only the confirmed adapter, customer isolation, controller entry, deployment, privacy/retention, support, and installation/uninstallation paths; retain private Cloud mode from the shared engine and renderer. Run a marketplace-specific acceptance/review checklist and submit only through the confirmed process.
+
+Exit: Vestaboard approves the candidate and the confirmed distribution requirements are met. If unavailable, record the external dependency; private release can still be complete.

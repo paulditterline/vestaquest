@@ -49,6 +49,7 @@ export function ControllerPanel({
   onReconnect,
   onRetryDisplay,
 }: ControllerPanelProps) {
+  const failure = sessionFailureCopy(snapshot.connection);
   const displayStatus = snapshot.view?.display.status ?? 'unavailable';
   const choices =
     snapshot.view?.display.status === 'ready'
@@ -71,13 +72,36 @@ export function ControllerPanel({
         </div>
         <div>
           <dt>Session</dt>
-          <dd>{snapshot.sessionId ? 'ACTIVE' : 'NOT STARTED'}</dd>
+          <dd>
+            {failure
+              ? 'UNAVAILABLE'
+              : snapshot.sessionId
+                ? 'ACTIVE'
+                : 'NOT STARTED'}
+          </dd>
         </div>
         <div>
           <dt>Display</dt>
           <dd>{displayStatus.toUpperCase()}</dd>
         </div>
       </dl>
+
+      {snapshot.connection === 'connected' && snapshot.sessionId ? (
+        <p>
+          <a
+            href={`?mode=controller&session=${encodeURIComponent(snapshot.sessionId)}`}
+          >
+            Link to this game
+          </a>
+        </p>
+      ) : null}
+
+      {snapshot.connection === 'connected' &&
+      (displayStatus === 'ready' || displayStatus === 'complete') ? (
+        <button onClick={onRetryDisplay} type="button">
+          Show Current Board
+        </button>
+      ) : null}
 
       {choices.length > 0 ? (
         <div className="controller-choices" aria-label="Choices">
@@ -95,7 +119,14 @@ export function ControllerPanel({
         </div>
       ) : null}
 
-      {snapshot.connection === 'offline' ? (
+      {failure ? (
+        <div className="controller-recovery" role="status">
+          <p>{failure}</p>
+          <button onClick={onNewSession} type="button">
+            New Game
+          </button>
+        </div>
+      ) : snapshot.connection === 'offline' ? (
         <div className="controller-recovery">
           <button onClick={onReconnect} type="button">
             Reconnect
@@ -138,5 +169,26 @@ function connectionLabel(connection: ControllerSnapshot['connection']): string {
       return 'CONNECTED';
     case 'offline':
       return 'OFFLINE';
+    case 'expired':
+      return 'GAME EXPIRED';
+    case 'missing':
+      return 'GAME NOT FOUND';
+    case 'replaced':
+      return 'GAME REPLACED';
+  }
+}
+
+function sessionFailureCopy(
+  connection: ControllerSnapshot['connection'],
+): string | undefined {
+  switch (connection) {
+    case 'expired':
+      return 'This saved game has expired. Start a new game.';
+    case 'missing':
+      return 'This saved game could not be found. Check the session link or start a new game.';
+    case 'replaced':
+      return 'Another game has taken over the board. Open its session link to join it. Starting a new game will replace it.';
+    default:
+      return undefined;
   }
 }

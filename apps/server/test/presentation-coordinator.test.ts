@@ -269,3 +269,90 @@ describe('PresentationCoordinator', () => {
     expect(transport.attempts).toHaveLength(2);
   });
 });
+
+describe('board takeover delivery', () => {
+  it('waits for an in-flight old write, skips its remaining frames, then presents only the newest game', async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const firstAttempt = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { service, coordinator, transport, repository } = createHarness(
+      async (attempt) => {
+        if (attempt.sequence === 1) {
+          started();
+          await held;
+        }
+      },
+    );
+    const old = await service.createSession();
+    const draining = coordinator.dispatch(old.sessionId);
+    await firstAttempt;
+    const skipped = await service.createSession();
+    const skippedDispatch = coordinator.dispatch(skipped.sessionId);
+    const current = await service.createSession();
+    const newDispatch = coordinator.dispatch(current.sessionId);
+    expect(transport.attempts).toHaveLength(1);
+    expect(
+      (await service.getSession(current.sessionId)).view.display.status,
+    ).toBe('locked');
+    release();
+    expect((await draining).status).toBe('superseded');
+    expect((await skippedDispatch).status).toBe('superseded');
+    expect((await newDispatch).status).toBe('displayed');
+    expect(transport.attempts).toHaveLength(3); // one old in-flight, title + stable for newest
+    expect(
+      (await service.getSession(current.sessionId)).view.display.status,
+    ).toBe('ready');
+    expect((await repository.get(old.sessionId))?.displayStatus).toBe('locked');
+    const attempts = transport.attempts.length;
+    expect((await coordinator.retry(old.sessionId)).status).toBe('superseded');
+    expect((await coordinator.dispatch(old.sessionId)).status).toBe(
+      'superseded',
+    );
+    expect(transport.attempts).toHaveLength(attempts);
+  });
+
+  it('discards an old blocked head when New Game takes over without retrying it', async () => {
+    const { service, coordinator, transport, queue } = createHarness(
+      (attempt) => {
+        if (attempt.sequence === 1)
+          throw new TransportError({
+            operation: 'send',
+            kind: 'server',
+            retryable: false,
+            deliveryCertainty: 'not-sent',
+          });
+      },
+    );
+    const old = await service.createSession();
+    expect((await coordinator.dispatch(old.sessionId)).status).toBe('blocked');
+    expect(queue.blockedFrameId).toBeDefined();
+    const current = await service.createSession();
+    expect((await coordinator.dispatch(current.sessionId)).status).toBe(
+      'displayed',
+    );
+    expect(queue.blockedFrameId).toBeUndefined();
+    expect(transport.attempts).toHaveLength(3);
+    expect(
+      (await service.getSession(current.sessionId)).view.display.status,
+    ).toBe('ready');
+    expect((await coordinator.retry(old.sessionId)).status).toBe('superseded');
+  });
+});
+
+it('explicitly redraws a stable game through Retry Board without replaying its intro or command', async () => {
+  const { service, coordinator, transport, repository } = createHarness();
+  const { sessionId } = await service.createSession();
+  await coordinator.dispatch(sessionId);
+  const before = await repository.get(sessionId);
+  expect((await coordinator.retry(sessionId)).status).toBe('displayed');
+  expect(transport.attempts).toHaveLength(3);
+  expect((await repository.get(sessionId))?.state).toEqual(before?.state);
+  expect(toNumericRows(transport.attempts[2]!.layout)).toEqual(
+    toNumericRows(renderGameView(deriveView(before!.state))),
+  );
+});

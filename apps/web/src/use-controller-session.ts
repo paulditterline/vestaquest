@@ -32,8 +32,9 @@ export function useControllerSession({
   }, [client, resumeSessionId]);
 
   useEffect(() => {
-    if (snapshot.sessionId) onSession?.(snapshot.sessionId);
-  }, [onSession, snapshot.sessionId]);
+    if (snapshot.connection === 'connected' && snapshot.sessionId)
+      onSession?.(snapshot.sessionId);
+  }, [onSession, snapshot.connection, snapshot.sessionId]);
 
   return { client, snapshot };
 }

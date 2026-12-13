@@ -170,3 +170,26 @@ function fetchHarness(
   }) as typeof fetch;
   return { fetch: fake, calls };
 }
+
+it('does not trust arbitrary error messages or mismatched status/code pairs', async () => {
+  const harness = fetchHarness(500, {
+    error: { code: 'session-expired', message: '<untrusted>' },
+  });
+  const api = new FetchControllerApi({ fetch: harness.fetch });
+  await expect(
+    api.getSession({
+      protocolVersion: 1,
+      sessionId: sessionResponse.sessionId,
+    }),
+  ).rejects.toMatchObject({ kind: 'http', status: 500 });
+  try {
+    await api.getSession({
+      protocolVersion: 1,
+      sessionId: sessionResponse.sessionId,
+    });
+  } catch (error) {
+    expect(error).toBeInstanceOf(ControllerApiError);
+    expect((error as ControllerApiError).sessionFailure).toBeUndefined();
+    expect((error as Error).message).not.toContain('untrusted');
+  }
+});

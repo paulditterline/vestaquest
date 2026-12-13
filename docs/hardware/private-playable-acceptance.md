@@ -1,5 +1,7 @@
 # Private playable Cloud acceptance
 
+Reviewed 2026-12-13. The checklist below targets the complete current game. The August records are historical Slice 3 evidence; they do not close Slice 9 release acceptance.
+
 This runbook exercises the same authoritative session, renderer, presentation
 coordinator, and output queue used by the local Playable Board Lab, but sends
 the resulting stable frames to an explicitly selected Cloud board.
@@ -64,14 +66,35 @@ Record the date, target, and observations without recording the token.
 - Title and class-select arrive in order.
 - The controller offers no choice until the corresponding board frame arrives.
 - Choosing Warrior, Rogue, or Wizard advances exactly once.
-- The placeholder room and terminal outcome arrive in order.
+- Play a complete current dungeon through combat, class action, an event,
+  progression/equipment, and the guarded exit; record class/seed and outcome.
+- Hero, enemy, dice, and victory/death frames arrive in order and remain legible.
+- The controller remains only the numbered input surface.
 - The board's Quiet Hours are respected.
 - The board's transition preference is unchanged after the run.
 - Refreshing the browser resumes the current session without replaying a choice.
 - The terminal board frame remains readable from normal room distance.
 
-This is a systems/layout acceptance run. Class statistics, the placeholder room,
-and its parity-based terminal result are explicitly provisional game content.
+Repeat with the simulator, Digital Flagship, and physical Flagship and record
+separate dated results. Exercise disconnect, restart during a reveal, blocked
+retry after restart, duplicate/stale input, two controllers on one session, and
+new-game takeover (implemented locally; physical acceptance remains open). Deliberately verify
+Quiet Hours blocking/recovery; merely avoiding forced writes does not prove it.
+Record black/white shell legibility and room-scale timing gaps honestly.
+
+The harness is loopback-only. It does not yet provide a documented fresh-owner
+phone/LAN setup; that is a Slice 9 release requirement.
+
+## Competing-content test window
+
+Before live writes, inspect the owner's schedule and current display. Arrange an
+owner-controlled quiet test window. If supported controls allow temporary
+schedule changes, record the original state and restore it after the test;
+this project has no implemented automatic channel-pause integration. If a
+message interrupts delivery, stop, resolve the conflict, and use Retry Board.
+Do not repeatedly retry against an active schedule. Record interruption and
+restoration observations without credentials. The supported pause mechanism
+and deliberate conflict/Quiet Hours evidence remain open release work.
 
 ## Recorded technical run — 2026-08-10
 

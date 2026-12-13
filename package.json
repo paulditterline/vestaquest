@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.23.1"
   },
   "workspaces": [
     "apps/*",
@@ -27,7 +27,9 @@
     "test:e2e": "playwright test",
     "test:watch": "vitest",
     "transition:spike": "node --env-file-if-exists=.env --import tsx tools/transition-spike/index.ts",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.json"
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.json",
+    "database": "node --import tsx tools/private-database.ts",
+    "soak:private": "node --import tsx tools/private-soak.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

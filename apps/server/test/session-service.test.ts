@@ -219,6 +219,10 @@ describe('SessionService creation and presentation state', () => {
     expect(result.kind).toBe('response');
     if (result.kind !== 'response') return;
     expect(result.response.view.kind).toBe('death');
+    expect(await repository.get(sessionId)).toMatchObject({
+      lastChoiceAtMs: result.receipt.acceptedAtMs,
+      completedAtMs: result.receipt.acceptedAtMs,
+    });
     expect(await repository.getLostSoulMemory()).toEqual({
       heroClass: 'warrior',
       cause: 'THE CHAINS',

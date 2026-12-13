@@ -59,6 +59,22 @@ describe('CloudBoardTransport', () => {
     expect(request.body).not.toContain('forced');
   });
 
+  it('accepts the live Cloud success receipt status', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      jsonResponse({
+        status: 'success',
+        id: 'live-message-1',
+        created: 123,
+      }),
+    );
+    const transport = new CloudBoardTransport({ token: 'secret-token', fetch });
+
+    await expect(transport.send(renderTitle('black'))).resolves.toEqual({
+      messageId: 'live-message-1',
+      acceptedAtMs: 123,
+    });
+  });
+
   it('parses the Cloud API JSON-encoded current layout', async () => {
     const layout = renderTitle('white');
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
@@ -162,6 +178,7 @@ describe('CloudBoardTransport', () => {
   );
 
   it.each([
+    { status: 'error', id: 'message', created: 1 },
     { status: 'ok', id: '', created: 1 },
     { status: 'ok', id: 'message', created: -1 },
     { status: 'ok', id: 'message', created: 1.5 },
@@ -202,6 +219,7 @@ describe('CloudBoardTransport', () => {
   it.each([
     [401, 'authentication', false, 'not-sent'],
     [403, 'permission', false, 'not-sent'],
+    [409, 'invalid-request', false, 'unknown'],
     [422, 'invalid-request', false, 'not-sent'],
     [408, 'timeout', true, 'unknown'],
     [429, 'rate-limited', true, 'unknown'],

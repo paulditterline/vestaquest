@@ -7,6 +7,9 @@ import tseslint from 'typescript-eslint';
 export default tseslint.config(
   {
     ignores: [
+      '.chart-data-*/**',
+      '.presentation-build/**',
+      'output/**',
       '**/coverage/**',
       '**/dist/**',
       '**/node_modules/**',

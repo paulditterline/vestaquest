@@ -60,15 +60,14 @@ function statusError(
               ? 'server'
               : 'invalid-request';
   const retryAfter = retryAfterMs(response);
+  const deliveryMayAlreadyMatch =
+    operation === 'send' &&
+    (status === 409 || status === 408 || status === 429 || status >= 500);
   return new TransportError({
     operation,
     kind,
     retryable: status === 408 || status === 429 || status >= 500,
-    deliveryCertainty:
-      operation === 'send' &&
-      (status === 408 || status === 429 || status >= 500)
-        ? 'unknown'
-        : 'not-sent',
+    deliveryCertainty: deliveryMayAlreadyMatch ? 'unknown' : 'not-sent',
     httpStatus: status,
     ...(retryAfter === undefined ? {} : { retryAfterMs: retryAfter }),
   });
@@ -152,8 +151,9 @@ export class CloudBoardTransport implements TransitionPreferenceTransport {
       { characters: toNumericRows(validated) },
       options?.signal,
     );
+    const successfulStatus = json.status === 'ok' || json.status === 'success';
     if (
-      json.status !== 'ok' ||
+      !successfulStatus ||
       typeof json.id !== 'string' ||
       json.id.trim().length === 0 ||
       typeof json.created !== 'number' ||

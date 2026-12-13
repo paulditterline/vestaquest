@@ -8,8 +8,10 @@ import {
   type ControllerView,
   type SessionId,
 } from '@vestaquest/contracts';
+import { SessionSupersededError } from './repository.js';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import {
+  SessionExpiredError,
   SessionNotFoundError,
   type SessionService,
 } from './session-service.js';
@@ -27,6 +29,8 @@ type ErrorCode =
   | 'validation-error'
   | 'session-id-mismatch'
   | 'session-not-found'
+  | 'session-expired'
+  | 'session-superseded'
   | 'idempotency-conflict'
   | 'display-recovery-unavailable'
   | 'internal-error';
@@ -134,6 +138,7 @@ export function buildHttpServer(
       }
 
       try {
+        await dependencies.sessionService.getSession(parsedBody.data.sessionId);
         const dispatcher = dependencies.presentationDispatcher;
         if (!dispatcher) {
           return sendError(
@@ -229,6 +234,22 @@ function validationError(reply: FastifyReply) {
 }
 
 function handleServiceError(error: unknown, reply: FastifyReply) {
+  if (error instanceof SessionSupersededError) {
+    return sendError(
+      reply,
+      410,
+      'session-superseded',
+      'This game was replaced by a new game.',
+    );
+  }
+  if (error instanceof SessionExpiredError) {
+    return sendError(
+      reply,
+      410,
+      'session-expired',
+      'This saved game has expired. Start a new game.',
+    );
+  }
   if (error instanceof SessionNotFoundError) {
     return sendError(
       reply,
@@ -242,7 +263,7 @@ function handleServiceError(error: unknown, reply: FastifyReply) {
 
 function sendError(
   reply: FastifyReply,
-  status: 400 | 404 | 409 | 500 | 503,
+  status: 400 | 404 | 409 | 410 | 500 | 503,
   code: ErrorCode,
   message: string,
   view?: ControllerView,
