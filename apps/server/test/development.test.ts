@@ -144,7 +144,7 @@ describe('private development composition', () => {
         nextReceiptId: () => `pending-receipt-${++nextId}`,
         nextPresentationId: () => `pending-presentation-${++nextId}`,
       },
-      clock: { now: () => 1_000 + nextId },
+      clock: { now: () => 1_000 },
       seeds: { nextSeed: () => 1 },
     });
     const created = await service.createSession();
@@ -152,6 +152,7 @@ describe('private development composition', () => {
 
     const restarted = createDevelopmentComposition({
       repository: new SqliteSessionRepository(path),
+      clock: { now: () => 2_000 },
       minimumWriteIntervalMs: 0,
     });
     compositions.push(restarted);

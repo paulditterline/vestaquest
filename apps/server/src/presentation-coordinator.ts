@@ -17,7 +17,10 @@ import {
   type TransitionPreferenceTransport,
 } from '@vestaquest/transport';
 import type { SessionId } from '@vestaquest/contracts';
-import type { SessionRepository } from './repository.js';
+import {
+  SessionSupersededError,
+  type SessionRepository,
+} from './repository.js';
 import {
   SessionNotFoundError,
   type SessionService,
@@ -33,7 +36,7 @@ export type PresentationCoordinatorDependencies = Readonly<{
 }>;
 
 export type PresentationDispatchResult = Readonly<{
-  status: 'idle' | 'displayed' | 'blocked';
+  status: 'idle' | 'displayed' | 'blocked' | 'superseded';
   deliveredIntentIds: readonly string[];
 }>;
 
@@ -47,6 +50,8 @@ export class PresentationCoordinator {
   readonly #queue: BoardOutputQueue;
   readonly #service: SessionService;
   readonly #repository: SessionRepository;
+  #tail: Promise<unknown> = Promise.resolve();
+  #queueSessionId: SessionId | undefined;
   readonly #active = new Map<SessionId, Promise<PresentationDispatchResult>>();
 
   public constructor(dependencies: PresentationCoordinatorDependencies) {
@@ -57,14 +62,52 @@ export class PresentationCoordinator {
   }
 
   public dispatch(sessionId: SessionId): Promise<PresentationDispatchResult> {
+    return this.#schedule(sessionId, false);
+  }
+
+  #schedule(
+    sessionId: SessionId,
+    retry: boolean,
+  ): Promise<PresentationDispatchResult> {
     const active = this.#active.get(sessionId);
     if (active) return active;
 
-    const dispatch = this.#drain(sessionId).finally(() => {
-      if (this.#active.get(sessionId) === dispatch) {
-        this.#active.delete(sessionId);
-      }
-    });
+    const dispatch = this.#tail
+      .then(async () => {
+        if (!(await this.#ownsBoard(sessionId))) return this.#superseded();
+        if (this.#queueSessionId !== sessionId) {
+          // Earlier drains have settled before switching sessions. Preserve cadence.
+          this.#queue.discardBlocked();
+          this.#queueSessionId = sessionId;
+        }
+        if (retry) {
+          const pending = (
+            await this.#repository.listPresentationIntents(sessionId)
+          ).filter((intent) => intent.status === 'pending');
+          if (!(await this.#ownsBoard(sessionId))) return this.#superseded();
+          if (pending.length === 0)
+            await this.#service.refreshDisplay(sessionId);
+          const blockedFrameId = this.#queue.blockedFrameId;
+          if (
+            blockedFrameId !== undefined &&
+            !pending.some(({ id }) => id === blockedFrameId)
+          ) {
+            return Object.freeze({ status: 'blocked', deliveredIntentIds: [] });
+          }
+          if (blockedFrameId !== undefined) this.#queue.retryBlocked();
+        }
+        return this.#drain(sessionId);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof SessionSupersededError) return this.#superseded();
+        throw error;
+      })
+      .finally(() => {
+        if (this.#active.get(sessionId) === dispatch) {
+          this.#active.delete(sessionId);
+        }
+      });
+    this.#tail = dispatch.catch(() => undefined);
     this.#active.set(sessionId, dispatch);
     return dispatch;
   }
@@ -74,18 +117,8 @@ export class PresentationCoordinator {
   ): Promise<PresentationDispatchResult> {
     const session = await this.#repository.get(sessionId);
     if (!session) throw new SessionNotFoundError(sessionId);
-    const pending = (
-      await this.#repository.listPresentationIntents(sessionId)
-    ).filter((intent) => intent.status === 'pending');
-    const blockedFrameId = this.#queue.blockedFrameId;
-    if (
-      blockedFrameId !== undefined &&
-      !pending.some(({ id }) => id === blockedFrameId)
-    ) {
-      return Object.freeze({ status: 'blocked', deliveredIntentIds: [] });
-    }
-    if (blockedFrameId !== undefined) this.#queue.retryBlocked();
-    return this.dispatch(sessionId);
+    if (!(await this.#ownsBoard(sessionId))) return this.#superseded();
+    return this.#schedule(sessionId, true);
   }
 
   async #drain(sessionId: SessionId): Promise<PresentationDispatchResult> {
@@ -101,7 +134,9 @@ export class PresentationCoordinator {
 
     const deliveredIntentIds: string[] = [];
     for (const intent of intents) {
+      if (!(await this.#ownsBoard(sessionId))) return this.#superseded();
       const outcome = await this.#deliver(intent);
+      if (!(await this.#ownsBoard(sessionId))) return this.#superseded();
       if (!outcome || outcome.status !== 'delivered') {
         await this.#service.markDisplayBlocked(sessionId, intent.viewVersion);
         return Object.freeze({
@@ -120,6 +155,16 @@ export class PresentationCoordinator {
       status: 'displayed',
       deliveredIntentIds: Object.freeze(deliveredIntentIds),
     });
+  }
+
+  #ownsBoard(sessionId: SessionId): Promise<boolean> {
+    return this.#repository
+      .getActiveSessionId()
+      .then((active) => active === sessionId);
+  }
+
+  #superseded(): PresentationDispatchResult {
+    return Object.freeze({ status: 'superseded', deliveredIntentIds: [] });
   }
 
   async #deliver(

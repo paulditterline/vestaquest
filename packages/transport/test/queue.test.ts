@@ -4,11 +4,13 @@ import {
   renderInitiativeResult,
   renderInitiativeScaffold,
   renderTitle,
+  toNumericRows,
   type FlagshipLayout,
 } from '@vestaquest/board';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BoardOutputQueue,
+  CloudBoardTransport,
   MemoryBoardTransport,
   TransportError,
   type BoardTransport,
@@ -343,6 +345,50 @@ describe('BoardOutputQueue', () => {
     expect(readAt).toBe(30_000);
   });
 
+  it('reconciles a Cloud fingerprint conflict by exact readback', async () => {
+    const clock = new AdvancingClock();
+    const layout = renderTitle('black');
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'error',
+            type: 'FingerprintMatch',
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            currentMessage: {
+              layout: JSON.stringify(toNumericRows(layout)),
+              id: 'existing-message',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    const queue = new BoardOutputQueue(
+      new CloudBoardTransport({ token: 'secret-token', fetch }),
+      { clock, maxAttempts: 1 },
+    );
+    const handle = queue.enqueue({
+      id: 'fingerprint-match',
+      layout,
+      delivery: { kind: 'essential' },
+    });
+
+    await expect(handle.result).resolves.toMatchObject({
+      status: 'delivered',
+      attempts: 1,
+      receipt: { messageId: 'existing-message', reconciled: true },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(clock.deadlines).toEqual([15_000, 30_000]);
+  });
+
   it('allows only one transport send in flight', async () => {
     const releases: Array<() => void> = [];
     let active = 0;
@@ -498,4 +544,41 @@ describe('BoardOutputQueue', () => {
       attempts: 1,
     });
   });
+});
+
+it('bounds queued work and settled history while preserving pending frames and recent idempotency', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const transport = new MemoryBoardTransport({
+    onSend: async (attempt) => {
+      if (attempt.sequence === 1) await held;
+    },
+  });
+  const queue = new BoardOutputQueue(transport, {
+    maximumPendingFrames: 2,
+    maximumSettledFrames: 3,
+  });
+  const frame = (id: string) => ({
+    id,
+    layout: createFlagshipLayout(),
+    delivery: { kind: 'essential' as const },
+  });
+  queue.enqueue(frame('first'));
+  queue.enqueue(frame('second'));
+  expect(() => queue.enqueue(frame('overflow'))).toThrow('full');
+  expect(queue.pendingFrameCount).toBe(2);
+  release();
+  await queue.whenIdle();
+  for (let i = 0; i < 30; i++) {
+    await queue.enqueue(frame(`frame-${i}`)).result;
+    await queue.whenIdle();
+    expect(queue.retainedFrameCount).toBeLessThanOrEqual(3);
+  }
+  const attempts = transport.attempts.length;
+  await queue.enqueue(frame('frame-29')).result;
+  expect(transport.attempts).toHaveLength(attempts);
+  expect(queue.pendingFrameCount).toBe(0);
+  queue.close();
 });

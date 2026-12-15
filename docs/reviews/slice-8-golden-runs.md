@@ -2,6 +2,8 @@
 
 Date: 2026-10-03
 
+Status reviewed 2026-12-13: Slice 8 remains complete and merged. The figures below are historical recorded evidence, not a newly rerun distribution. Current lifecycle/release gaps are tracked in `2026-12-13-project-review.md`.
+
 Policy: `class-tactics-exit-v1`
 
 The complete-run probe drives the real deterministic command engine from class

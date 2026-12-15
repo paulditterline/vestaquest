@@ -4,3 +4,8 @@ node_modules
 playwright-report
 test-results
 *.md
+
+# Generated chart snapshots and presentation deliverables
+.chart-data-*/
+.presentation-build/
+output/

@@ -24,6 +24,7 @@ import {
   type SessionRepository,
 } from './repository.js';
 import { SessionNotFoundError, SessionService } from './session-service.js';
+import type { SessionClock } from './types.js';
 
 export const DEVELOPMENT_HOST = '127.0.0.1' as const;
 export const DEFAULT_DEVELOPMENT_PORT = 8787 as const;
@@ -35,6 +36,7 @@ export type DevelopmentCompositionOptions<
   Transport extends BoardTransport = MemoryBoardTransport,
 > = Readonly<{
   repository?: DevelopmentRepository;
+  clock?: SessionClock;
   transport?: Transport;
   minimumWriteIntervalMs?: number;
   shell?: BoardShell;
@@ -70,7 +72,7 @@ export function createDevelopmentComposition(
     options.repository ?? new InMemorySessionRepository();
   const sessionService = new SessionService({
     repository,
-    clock: { now: () => Date.now() },
+    clock: options.clock ?? { now: () => Date.now() },
     ids: {
       nextSessionId: () => `session-${randomUUID()}`,
       nextReceiptId: () => `receipt-${randomUUID()}`,

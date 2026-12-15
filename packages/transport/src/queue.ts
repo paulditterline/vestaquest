@@ -39,6 +39,8 @@ export type DeliveryHandle = Readonly<{
 
 export type BoardOutputQueueOptions = Readonly<{
   minimumWriteIntervalMs?: number;
+  maximumPendingFrames?: number;
+  maximumSettledFrames?: number;
   maxAttempts?: number;
   retryBackoffMs?: number;
   maximumRetryBackoffMs?: number;
@@ -69,6 +71,8 @@ export class BoardOutputQueue {
   readonly #transport: BoardTransport;
   readonly #clock: Clock;
   readonly #minimumWriteIntervalMs: number;
+  readonly #maximumPendingFrames: number;
+  readonly #maximumSettledFrames: number;
   readonly #maxAttempts: number;
   readonly #retryBackoffMs: number;
   readonly #maximumRetryBackoffMs: number;
@@ -100,6 +104,17 @@ export class BoardOutputQueue {
         'minimumWriteIntervalMs must be a nonnegative integer.',
       );
     }
+    this.#maximumPendingFrames = options.maximumPendingFrames ?? 128;
+    this.#maximumSettledFrames = options.maximumSettledFrames ?? 1_024;
+    for (const limit of [
+      this.#maximumPendingFrames,
+      this.#maximumSettledFrames,
+    ]) {
+      if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new RangeError(
+          'Queue retention limits must be positive integers.',
+        );
+    }
     this.#lastAttemptStartedAt =
       this.#minimumWriteIntervalMs === 0
         ? Number.NEGATIVE_INFINITY
@@ -128,6 +143,14 @@ export class BoardOutputQueue {
     }
   }
 
+  get retainedFrameCount(): number {
+    return this.#records.length;
+  }
+
+  get pendingFrameCount(): number {
+    return this.#records.filter((record) => record.state !== 'settled').length;
+  }
+
   get blockedFrameId(): string | undefined {
     return this.#records.find((record) => record.state === 'blocked')?.frame.id;
   }
@@ -152,6 +175,9 @@ export class BoardOutputQueue {
       return Object.freeze({ frameId: frame.id, result: duplicate.result });
     }
 
+    if (this.pendingFrameCount >= this.#maximumPendingFrames)
+      throw new Error('Board output queue is full.');
+
     let resolve!: (outcome: DeliveryOutcome) => void;
     const result = new Promise<DeliveryOutcome>((settle) => (resolve = settle));
     const record: QueueRecord = {
@@ -165,6 +191,7 @@ export class BoardOutputQueue {
       resolve,
     };
     this.#coalesce(record);
+    this.#pruneSettled();
     this.#records.push(record);
     this.#byId.set(frame.id, record);
     queueMicrotask(() => void this.#process());
@@ -398,7 +425,25 @@ export class BoardOutputQueue {
     return this.#isIdle();
   }
 
+  #pruneSettled(): void {
+    let excess =
+      this.#records.filter((record) => record.state === 'settled').length -
+      this.#maximumSettledFrames;
+    if (excess <= 0) return;
+    for (let index = 0; index < this.#records.length && excess > 0;) {
+      const record = this.#records[index]!;
+      if (record.state !== 'settled') {
+        index++;
+        continue;
+      }
+      this.#byId.delete(record.frame.id);
+      this.#records.splice(index, 1);
+      excess--;
+    }
+  }
+
   #notifyIdle(): void {
+    this.#pruneSettled();
     if (this.#isIdle()) {
       for (const resolve of this.#idleWaiters) resolve();
       this.#idleWaiters.clear();

@@ -1,5 +1,11 @@
 # Transition spike runbook
 
+Reviewed 2026-12-13. This is a diagnostic preference-changing harness, not the
+normal game delivery path. The August Gate B Wave/Fast recommendation below was
+superseded by the 2026-08-11 owner review: normal VestaQuest frames preserve the
+owner's ordinary transition. Four period characters replaced solid roll tiles
+on 2026-08-23. Do not use the historical recommendation as current game policy.
+
 This harness graduates the title, choice-confirmation, and initiative fixtures from the in-memory transport to Vestaboard Digital and, only after explicit approval, the physical Flagship. It never runs live by default and never sends `forced: true`.
 
 ## Safe dry run
@@ -42,7 +48,7 @@ The recovery command reads the recorded target and original preference, restores
 - Wave/Gentle: correct left-to-right order—roll track, result numbers, then verdict—but too slow.
 - Wave/Fast: correct order at an acceptable pace; accepted for the current VestaQuest design.
 - The harness restored the owner's previous transition preference after every run.
-- Decision: use Wave/Fast for opposed-roll reveals. Accept its extra flap movement for now.
+- Historical decision (superseded 2026-08-11): use Wave/Fast for opposed-roll reveals. Current game policy preserves the owner's ordinary transition.
 - Deferred: test Local API `column` for finer per-message behavior if Local API access is enabled. Do not assume it preserves unchanged cells until verified physically.
 
 ### Future observations

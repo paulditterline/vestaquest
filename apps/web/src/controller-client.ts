@@ -1,3 +1,4 @@
+import { ControllerApiError } from './http-controller-api.js';
 import {
   CommandSessionResponseSchema,
   CreateSessionResponseSchema,
@@ -21,7 +22,13 @@ export interface ControllerApi {
 }
 
 export type ControllerConnection =
-  'connecting' | 'reconnecting' | 'connected' | 'offline';
+  | 'connecting'
+  | 'reconnecting'
+  | 'connected'
+  | 'offline'
+  | 'expired'
+  | 'missing'
+  | 'replaced';
 
 export type ControllerSnapshot = Readonly<{
   connection: ControllerConnection;
@@ -53,6 +60,7 @@ export class ControllerClient {
   #snapshot: ControllerSnapshot = Object.freeze({
     connection: 'connecting',
   });
+  #epoch = 0;
   #connectRequest: Promise<void> | undefined;
   #pollRequest: Promise<void> | undefined;
   #pollHandle: unknown;
@@ -88,6 +96,9 @@ export class ControllerClient {
   public connect(resumeSessionId?: SessionId): Promise<void> {
     if (this.#connectRequest) return this.#connectRequest;
 
+    const epoch = ++this.#epoch;
+    // A slow old poll must not hold up polling for a newly connected session.
+    this.#pollRequest = undefined;
     const sessionId = resumeSessionId ?? this.#snapshot.sessionId;
     this.#setSnapshot(
       Object.freeze({
@@ -107,6 +118,7 @@ export class ControllerClient {
 
     this.#connectRequest = request
       .then((response) => {
+        if (epoch !== this.#epoch) return;
         this.#setSnapshot(
           Object.freeze({
             connection: 'connected',
@@ -115,14 +127,12 @@ export class ControllerClient {
           }),
         );
       })
-      .catch(() => {
-        this.#setSnapshot(
-          Object.freeze({
-            connection: 'offline',
+      .catch((error: unknown) => {
+        if (epoch === this.#epoch)
+          this.#fail(error, {
+            ...this.#snapshot,
             ...(sessionId ? { sessionId } : {}),
-            ...(this.#snapshot.view ? { view: this.#snapshot.view } : {}),
-          }),
-        );
+          });
       })
       .finally(() => {
         this.#connectRequest = undefined;
@@ -139,10 +149,12 @@ export class ControllerClient {
 
   public async retryDisplay(): Promise<void> {
     const current = this.#snapshot;
+    const epoch = this.#epoch;
     if (
       current.connection !== 'connected' ||
       !current.sessionId ||
-      current.view?.display.status !== 'blocked'
+      !current.view ||
+      !['blocked', 'ready', 'complete'].includes(current.view.display.status)
     ) {
       return;
     }
@@ -160,6 +172,7 @@ export class ControllerClient {
           sessionId: current.sessionId,
         }),
       );
+      if (epoch !== this.#epoch) return;
       this.#setSnapshot(
         Object.freeze({
           connection: 'connected',
@@ -167,19 +180,14 @@ export class ControllerClient {
           view: response.view,
         }),
       );
-    } catch {
-      this.#setSnapshot(
-        Object.freeze({
-          connection: 'offline',
-          sessionId: current.sessionId,
-          view: current.view,
-        }),
-      );
+    } catch (error) {
+      if (epoch === this.#epoch) this.#fail(error, current);
     }
   }
 
   public async choose(choice: ChoiceNumber): Promise<void> {
     const current = this.#snapshot;
+    const epoch = this.#epoch;
     if (
       current.connection !== 'connected' ||
       !current.sessionId ||
@@ -203,6 +211,7 @@ export class ControllerClient {
       const response = CommandSessionResponseSchema.parse(
         await this.#api.commandSession(request),
       );
+      if (epoch !== this.#epoch) return;
       this.#setSnapshot(
         Object.freeze({
           connection: 'connected',
@@ -210,17 +219,22 @@ export class ControllerClient {
           view: response.view,
         }),
       );
-    } catch {
-      // A failed command is ambiguous. Preserve the session and last known view;
-      // reconnecting will fetch authoritative state before accepting more input.
-      this.#setSnapshot(
-        Object.freeze({
-          connection: 'offline',
-          sessionId: current.sessionId,
-          view: current.view,
-        }),
-      );
+    } catch (error) {
+      if (epoch === this.#epoch) this.#fail(error, current);
     }
+  }
+
+  #fail(error: unknown, current: ControllerSnapshot): void {
+    const failure =
+      error instanceof ControllerApiError ? error.sessionFailure : undefined;
+    this.#setSnapshot(
+      Object.freeze({
+        connection: failure ?? 'offline',
+        ...(current.sessionId ? { sessionId: current.sessionId } : {}),
+        // Permanent session failures must not retain stale choices or game status.
+        ...(!failure && current.view ? { view: current.view } : {}),
+      }),
+    );
   }
 
   #setSnapshot(snapshot: ControllerSnapshot): void {
@@ -259,6 +273,7 @@ export class ControllerClient {
 
   async #pollLockedView(): Promise<void> {
     const current = this.#snapshot;
+    const epoch = this.#epoch;
     if (
       current.connection !== 'connected' ||
       !current.sessionId ||
@@ -274,6 +289,7 @@ export class ControllerClient {
           sessionId: current.sessionId,
         }),
       );
+      if (epoch !== this.#epoch) return;
       this.#setSnapshot(
         Object.freeze({
           connection: 'connected',
@@ -281,14 +297,8 @@ export class ControllerClient {
           view: response.view,
         }),
       );
-    } catch {
-      this.#setSnapshot(
-        Object.freeze({
-          connection: 'offline',
-          sessionId: current.sessionId,
-          view: current.view,
-        }),
-      );
+    } catch (error) {
+      if (epoch === this.#epoch) this.#fail(error, current);
     }
   }
 }

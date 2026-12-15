@@ -18,15 +18,21 @@ export type FetchControllerApiOptions = Readonly<{
 export class ControllerApiError extends Error {
   public readonly kind: 'network' | 'http' | 'invalid-response';
   public readonly status?: number;
+  public readonly sessionFailure?: 'expired' | 'missing' | 'replaced';
 
   public constructor(
     kind: ControllerApiError['kind'],
-    options: Readonly<{ status?: number }> = {},
+    options: Readonly<{
+      status?: number;
+      sessionFailure?: 'expired' | 'missing' | 'replaced';
+    }> = {},
   ) {
     super(controllerErrorMessage(kind));
     this.name = 'ControllerApiError';
     this.kind = kind;
     if (options.status !== undefined) this.status = options.status;
+    if (options.sessionFailure !== undefined)
+      this.sessionFailure = options.sessionFailure;
   }
 }
 
@@ -44,7 +50,8 @@ export class FetchControllerApi implements ControllerApi {
       method: 'POST',
       body: JSON.stringify(request),
     });
-    if (!result.response.ok) throw httpError(result.response.status);
+    if (!result.response.ok)
+      throw httpError(result.response.status, result.body);
     return parseResponse(CreateSessionResponseSchema.safeParse(result.body));
   }
 
@@ -56,7 +63,8 @@ export class FetchControllerApi implements ControllerApi {
       `/sessions/${encodeURIComponent(request.sessionId)}?${query.toString()}`,
       { method: 'GET' },
     );
-    if (!result.response.ok) throw httpError(result.response.status);
+    if (!result.response.ok)
+      throw httpError(result.response.status, result.body);
     return parseResponse(GetSessionResponseSchema.safeParse(result.body));
   }
 
@@ -77,7 +85,8 @@ export class FetchControllerApi implements ControllerApi {
     ) {
       return parsed.data;
     }
-    if (!result.response.ok) throw httpError(result.response.status);
+    if (!result.response.ok)
+      throw httpError(result.response.status, result.body);
     throw new ControllerApiError('invalid-response', {
       status: result.response.status,
     });
@@ -88,7 +97,8 @@ export class FetchControllerApi implements ControllerApi {
       `/sessions/${encodeURIComponent(request.sessionId)}/display/retry`,
       { method: 'POST', body: JSON.stringify(request) },
     );
-    if (!result.response.ok) throw httpError(result.response.status);
+    if (!result.response.ok)
+      throw httpError(result.response.status, result.body);
     return parseResponse(RetryDisplayResponseSchema.safeParse(result.body));
   }
 
@@ -137,8 +147,28 @@ function parseResponse<T>(
   return result.data;
 }
 
-function httpError(status: number): ControllerApiError {
-  return new ControllerApiError('http', { status });
+function httpError(status: number, body: unknown): ControllerApiError {
+  // Trust only known status/code pairs, never arbitrary server copy.
+  const error =
+    typeof body === 'object' && body !== null && 'error' in body
+      ? body.error
+      : undefined;
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? error.code
+      : undefined;
+  const sessionFailure =
+    status === 410 && code === 'session-expired'
+      ? 'expired'
+      : status === 410 && code === 'session-superseded'
+        ? 'replaced'
+        : status === 404 && code === 'session-not-found'
+          ? 'missing'
+          : undefined;
+  return new ControllerApiError('http', {
+    status,
+    ...(sessionFailure ? { sessionFailure } : {}),
+  });
 }
 
 function controllerErrorMessage(kind: ControllerApiError['kind']): string {

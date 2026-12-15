@@ -16,7 +16,10 @@ import {
   deriveTitlePresentation,
   deriveView,
 } from '@vestaquest/game';
-import type { SessionRepository } from './repository.js';
+import {
+  SessionSupersededError,
+  type SessionRepository,
+} from './repository.js';
 import type {
   CommandDecision,
   CommandReceipt,
@@ -34,7 +37,19 @@ export type SessionServiceDependencies = Readonly<{
   clock: SessionClock;
   ids: SessionIdFactory;
   seeds: SeedSource;
+  expiration?: Partial<SessionExpirationPolicy>;
 }>;
+
+export type SessionExpirationPolicy = Readonly<{
+  unfinishedIdleMs: number;
+  completedMonths: number;
+}>;
+
+export const DEFAULT_SESSION_EXPIRATION: SessionExpirationPolicy =
+  Object.freeze({
+    unfinishedIdleMs: 7 * 24 * 60 * 60 * 1_000,
+    completedMonths: 6,
+  });
 
 export class SessionNotFoundError extends Error {
   public constructor(sessionId: string) {
@@ -43,17 +58,26 @@ export class SessionNotFoundError extends Error {
   }
 }
 
+export class SessionExpiredError extends Error {
+  public constructor(sessionId: string) {
+    super(`Session ${sessionId} has expired.`);
+    this.name = 'SessionExpiredError';
+  }
+}
+
 export class SessionService {
   readonly #repository: SessionRepository;
   readonly #clock: SessionClock;
   readonly #ids: SessionIdFactory;
   readonly #seeds: SeedSource;
+  readonly #expiration: SessionExpirationPolicy;
 
   public constructor(dependencies: SessionServiceDependencies) {
     this.#repository = dependencies.repository;
     this.#clock = dependencies.clock;
     this.#ids = dependencies.ids;
     this.#seeds = dependencies.seeds;
+    this.#expiration = expirationPolicy(dependencies.expiration);
   }
 
   public async createSession(): Promise<CreateSessionResponse> {
@@ -70,6 +94,7 @@ export class SessionService {
       nextPresentationSequence: 2,
       createdAtMs: now,
       updatedAtMs: now,
+      lastChoiceAtMs: now,
     });
     const view = deriveView(state);
     const intents: readonly PresentationIntent[] = Object.freeze([
@@ -88,7 +113,8 @@ export class SessionService {
   }
 
   public async getSession(sessionId: SessionId): Promise<GetSessionResponse> {
-    const session = await this.#requiredSession(sessionId);
+    const now = this.#clock.now();
+    const session = await this.#requiredActiveSession(sessionId, now);
     return {
       protocolVersion: PROTOCOL_VERSION,
       sessionId,
@@ -99,12 +125,17 @@ export class SessionService {
   public async submitCommand(
     request: CommandSessionRequest,
   ): Promise<SubmitCommandResult> {
+    const now = this.#clock.now();
+    await this.#requiredActiveSession(request.sessionId, now);
     const fingerprint = fingerprintRequest(request);
     const result = await this.#repository.executeCommand(
       request.sessionId,
       request.idempotencyKey,
       fingerprint,
-      (current) => this.#decideCommand(current, request, fingerprint),
+      (current) => {
+        this.#assertActive(current, now);
+        return this.#decideCommand(current, request, fingerprint, now);
+      },
     );
     if (!result) throw new SessionNotFoundError(request.sessionId);
 
@@ -128,6 +159,26 @@ export class SessionService {
         view: this.#controllerView(result.session),
       }),
     });
+  }
+
+  public async refreshDisplay(sessionId: SessionId): Promise<void> {
+    const now = this.#clock.now();
+    await this.#requiredActiveSession(sessionId, now);
+    const refreshed = await this.#repository.refreshDisplay(
+      sessionId,
+      now,
+      (current) => {
+        this.#assertActive(current, now);
+        return this.#intent(
+          sessionId,
+          current.state.revision,
+          current.nextPresentationSequence,
+          true,
+          { kind: 'game-view', view: deriveView(current.state) },
+        );
+      },
+    );
+    if (!refreshed) throw new SessionNotFoundError(sessionId);
   }
 
   public async acknowledgeDisplayed(
@@ -168,6 +219,7 @@ export class SessionService {
     current: StoredSession,
     request: CommandSessionRequest,
     requestFingerprint: string,
+    now: number,
   ): CommandDecision {
     const view = deriveView(current.state);
     let outcome: OriginalCommandOutcome;
@@ -276,7 +328,12 @@ export class SessionService {
           state: applied.state,
           displayStatus: 'locked',
           nextPresentationSequence: stableSequence + 1,
-          updatedAtMs: this.#clock.now(),
+          updatedAtMs: now,
+          lastChoiceAtMs: now,
+          ...(applied.state.phase.kind === 'death' ||
+          applied.state.phase.kind === 'victory'
+            ? { completedAtMs: now }
+            : {}),
         });
         transition = Object.freeze({
           session: nextSession,
@@ -310,7 +367,7 @@ export class SessionService {
       originalOutcome: outcome,
       resultingViewVersion:
         transition?.session.state.revision ?? current.state.revision,
-      acceptedAtMs: this.#clock.now(),
+      acceptedAtMs: now,
     });
     return Object.freeze({ receipt, ...(transition ? { transition } : {}) });
   }
@@ -354,6 +411,61 @@ export class SessionService {
     if (!session) throw new SessionNotFoundError(sessionId);
     return session;
   }
+
+  async #requiredActiveSession(
+    sessionId: SessionId,
+    now: number,
+  ): Promise<StoredSession> {
+    const session = await this.#requiredSession(sessionId);
+    if ((await this.#repository.getActiveSessionId()) !== sessionId)
+      throw new SessionSupersededError(sessionId);
+    this.#assertActive(session, now);
+    return session;
+  }
+
+  #assertActive(session: StoredSession, now: number): void {
+    const terminal =
+      session.state.phase.kind === 'victory' ||
+      session.state.phase.kind === 'death';
+    const deadline = terminal
+      ? addUtcMonths(
+          session.completedAtMs ?? session.updatedAtMs,
+          this.#expiration.completedMonths,
+        )
+      : (session.lastChoiceAtMs ?? session.createdAtMs) +
+        this.#expiration.unfinishedIdleMs;
+    if (now >= deadline) {
+      throw new SessionExpiredError(session.sessionId);
+    }
+  }
+}
+
+/** Calendar-month expiry in UTC, clamping month-end dates rather than overflowing. */
+export function addUtcMonths(timestamp: number, months: number): number {
+  const date = new Date(timestamp);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const lastDay = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.getTime();
+}
+
+function expirationPolicy(
+  candidate: Partial<SessionExpirationPolicy> | undefined,
+): SessionExpirationPolicy {
+  const policy = Object.freeze({
+    ...DEFAULT_SESSION_EXPIRATION,
+    ...candidate,
+  });
+  for (const [name, value] of Object.entries(policy)) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new RangeError(`${name} must be a positive integer.`);
+    }
+  }
+  return policy;
 }
 
 function fingerprintRequest(request: CommandSessionRequest): string {

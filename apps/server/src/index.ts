@@ -1,5 +1,6 @@
 export {
   DuplicateSessionError,
+  SessionSupersededError,
   InMemorySessionRepository,
 } from './repository.js';
 export type { SessionRepository } from './repository.js';
@@ -30,8 +31,16 @@ export type {
   PresentationCoordinatorDependencies,
   PresentationDispatchResult,
 } from './presentation-coordinator.js';
-export { SessionNotFoundError, SessionService } from './session-service.js';
-export type { SessionServiceDependencies } from './session-service.js';
+export {
+  DEFAULT_SESSION_EXPIRATION,
+  SessionExpiredError,
+  SessionNotFoundError,
+  SessionService,
+} from './session-service.js';
+export type {
+  SessionExpirationPolicy,
+  SessionServiceDependencies,
+} from './session-service.js';
 export {
   PersistenceCorruptionError,
   SqliteSessionRepository,

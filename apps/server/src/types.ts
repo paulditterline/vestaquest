@@ -21,6 +21,8 @@ export type StoredSession = Readonly<{
   nextPresentationSequence: number;
   createdAtMs: number;
   updatedAtMs: number;
+  lastChoiceAtMs?: number;
+  completedAtMs?: number;
 }>;
 
 export type PresentationPayload =

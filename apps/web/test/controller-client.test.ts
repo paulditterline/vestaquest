@@ -9,6 +9,7 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ControllerApiError } from '../src/http-controller-api.js';
 import { ControllerPanel } from '../src/Controller.js';
 import {
   ControllerClient,
@@ -269,6 +270,76 @@ describe('ControllerClient', () => {
     scheduler.runNext();
     await flushPromises();
     expect(client.getSnapshot().connection).toBe('offline');
+    expect(scheduler.pending).toBe(0);
+    unsubscribe();
+  });
+});
+
+describe('controller session failure races', () => {
+  it('stops locked polling when the server reports a replaced game', async () => {
+    const api = new FakeControllerApi();
+    api.createResult = Promise.resolve(lockedSessionResponse);
+    const scheduler = new ManualScheduler();
+    const client = new ControllerClient({ api, scheduler });
+    const unsubscribe = client.subscribe(() => undefined);
+    await client.connect();
+    api.getResult = Promise.reject(
+      new ControllerApiError('http', {
+        status: 410,
+        sessionFailure: 'replaced',
+      }),
+    );
+    scheduler.runNext();
+    await flushPromises();
+    expect(client.getSnapshot()).toEqual({
+      connection: 'replaced',
+      sessionId: readyResponse.sessionId,
+    });
+    expect(scheduler.pending).toBe(0);
+    unsubscribe();
+  });
+
+  it('starts polling a new locked session even if its old poll never returns', async () => {
+    const api = new FakeControllerApi();
+    api.createResult = Promise.resolve(lockedSessionResponse);
+    const delayed = deferred<unknown>();
+    api.getResult = delayed.promise;
+    const scheduler = new ManualScheduler();
+    const client = new ControllerClient({ api, scheduler });
+    const unsubscribe = client.subscribe(() => undefined);
+    await client.connect();
+    scheduler.runNext();
+    api.createResult = Promise.resolve({
+      ...lockedSessionResponse,
+      sessionId: 'new-locked-session',
+    });
+    await client.startNew();
+    expect(client.getSnapshot().sessionId).toBe('new-locked-session');
+    expect(scheduler.pending).toBe(1);
+    unsubscribe();
+    delayed.resolve(lockedSessionResponse);
+    await flushPromises();
+  });
+
+  it('ignores a delayed old poll after New Game has connected', async () => {
+    const api = new FakeControllerApi();
+    api.createResult = Promise.resolve(lockedSessionResponse);
+    const delayed = deferred<unknown>();
+    api.getResult = delayed.promise;
+    const scheduler = new ManualScheduler();
+    const client = new ControllerClient({ api, scheduler });
+    const unsubscribe = client.subscribe(() => undefined);
+    await client.connect();
+    scheduler.runNext();
+    api.createResult = Promise.resolve({
+      ...readyResponse,
+      sessionId: 'new-session',
+    });
+    await client.startNew();
+    delayed.resolve(lockedSessionResponse);
+    await flushPromises();
+    expect(client.getSnapshot().sessionId).toBe('new-session');
+    expect(client.getSnapshot().view?.display.status).toBe('ready');
     expect(scheduler.pending).toBe(0);
     unsubscribe();
   });

@@ -12,6 +12,7 @@ export interface SessionRepository {
     session: StoredSession,
     intents: readonly PresentationIntent[],
   ): Promise<void>;
+  getActiveSessionId(): Promise<SessionId | undefined>;
   get(sessionId: SessionId): Promise<StoredSession | undefined>;
   getLostSoulMemory(): Promise<LostSoulMemory | null>;
   listPresentationIntents(
@@ -23,6 +24,11 @@ export interface SessionRepository {
     requestFingerprint: string,
     decide: (current: StoredSession) => CommandDecision,
   ): Promise<RepositoryCommandResult | undefined>;
+  refreshDisplay(
+    sessionId: SessionId,
+    updatedAtMs: number,
+    intentFor: (current: StoredSession) => PresentationIntent,
+  ): Promise<StoredSession | undefined>;
   acknowledgeDisplayed(
     sessionId: SessionId,
     viewVersion: number,
@@ -33,6 +39,13 @@ export interface SessionRepository {
     viewVersion: number,
     updatedAtMs: number,
   ): Promise<StoredSession | undefined>;
+}
+
+export class SessionSupersededError extends Error {
+  public constructor(sessionId: string) {
+    super(`Session ${sessionId} was replaced by a new game.`);
+    this.name = 'SessionSupersededError';
+  }
 }
 
 export class DuplicateSessionError extends Error {
@@ -54,6 +67,7 @@ export class InMemorySessionRepository implements SessionRepository {
     SessionId,
     Map<IdempotencyKey, CommandDecision>
   >();
+  #activeSessionId: SessionId | undefined;
   #lostSoulMemory: LostSoulMemory | null = null;
 
   create(
@@ -63,10 +77,15 @@ export class InMemorySessionRepository implements SessionRepository {
     if (this.#sessions.has(session.sessionId)) {
       throw new DuplicateSessionError(session.sessionId);
     }
+    this.#activeSessionId = session.sessionId;
     this.#sessions.set(session.sessionId, session);
     this.#intents.set(session.sessionId, [...intents]);
     this.#receipts.set(session.sessionId, new Map());
     return Promise.resolve();
+  }
+
+  getActiveSessionId(): Promise<SessionId | undefined> {
+    return Promise.resolve(this.#activeSessionId);
   }
 
   get(sessionId: SessionId): Promise<StoredSession | undefined> {
@@ -93,6 +112,8 @@ export class InMemorySessionRepository implements SessionRepository {
   ): Promise<RepositoryCommandResult | undefined> {
     const current = this.#sessions.get(sessionId);
     if (!current) return Promise.resolve(undefined);
+    if (this.#activeSessionId !== sessionId)
+      return Promise.reject(new SessionSupersededError(sessionId));
 
     const sessionReceipts = this.#receipts.get(sessionId)!;
     const existing = sessionReceipts.get(idempotencyKey);
@@ -135,12 +156,38 @@ export class InMemorySessionRepository implements SessionRepository {
     });
   }
 
+  refreshDisplay(
+    sessionId: SessionId,
+    updatedAtMs: number,
+    intentFor: (current: StoredSession) => PresentationIntent,
+  ): Promise<StoredSession | undefined> {
+    const current = this.#sessions.get(sessionId);
+    if (!current) return Promise.resolve(undefined);
+    if (this.#activeSessionId !== sessionId)
+      return Promise.reject(new SessionSupersededError(sessionId));
+    const intents = this.#intents.get(sessionId)!;
+    if (intents.some((intent) => intent.status === 'pending'))
+      return Promise.resolve(current);
+    const intent = intentFor(current);
+    const next: StoredSession = Object.freeze({
+      ...current,
+      displayStatus: 'locked',
+      nextPresentationSequence: current.nextPresentationSequence + 1,
+      updatedAtMs,
+    });
+    intents.push(intent);
+    this.#sessions.set(sessionId, next);
+    return Promise.resolve(next);
+  }
+
   acknowledgeDisplayed(
     sessionId: SessionId,
     viewVersion: number,
     updatedAtMs: number,
   ): Promise<StoredSession | undefined> {
     const current = this.#sessions.get(sessionId);
+    if (this.#activeSessionId !== sessionId)
+      return Promise.reject(new SessionSupersededError(sessionId));
     if (!current || current.state.revision !== viewVersion) {
       return Promise.resolve(undefined);
     }
@@ -171,6 +218,8 @@ export class InMemorySessionRepository implements SessionRepository {
     updatedAtMs: number,
   ): Promise<StoredSession | undefined> {
     const current = this.#sessions.get(sessionId);
+    if (this.#activeSessionId !== sessionId)
+      return Promise.reject(new SessionSupersededError(sessionId));
     if (!current || current.state.revision !== viewVersion) {
       return Promise.resolve(undefined);
     }
